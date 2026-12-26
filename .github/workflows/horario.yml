@@ -1,0 +1,42 @@
+name: Boletin Meteorologico Horario
+
+on:
+  schedule:
+    - cron: '5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-audio:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Instalar dependencias Python
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generar audios MP3 y panel web
+        env:
+          TZ: 'Europe/Madrid'
+        run: python main.py
+
+      - name: Publicar cambios en el repositorio
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add elche-corto.mp3 meteo-detallado.mp3 index.html
+          git diff --staged --quiet || git commit -m "bot: actualizacion horaria de elche-corto.mp3 y meteo-detallado.mp3"
+          git push
