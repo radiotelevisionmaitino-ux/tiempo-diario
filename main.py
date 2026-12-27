@@ -10,23 +10,30 @@ import requests
 from pydub import AudioSegment
 from pydub.generators import Sine
 
-# ================= CONFIGURACION DE RADIO =================
+# ================= CONFIGURACION GENERAL =================
 TZ_MADRID = ZoneInfo("Europe/Madrid")
 
-# Duraciones objetivo estables (en milisegundos)
-OBJETIVO_CORTO_MS = 105 * 1000   # 1 min 45 seg (cambia a 120 * 1000 para 2:00)
-OBJETIVO_LARGO_MS = 360 * 1000   # 6 min 00 seg (estable entre 5 y 7 min)
+# Duraciones fijas objetivo (milisegundos)
+OBJETIVO_CORTO_MS = 105 * 1000   # 1 min 45 seg
+OBJETIVO_LARGO_MS = 360 * 1000   # 6 min 00 seg
 
-VOZ_TTS = "es-ES-AlvaroNeural"   # Tambien puedes usar "es-ES-ElviraNeural"
-RITMO_TTS = "+0%"
+# Voz formal de boletin informativo en castellano de Espana
+VOZ_TTS = "es-ES-AlvaroNeural"
+RITMO_TTS = "-3%"  # Ligera pausa editorial para sonar mas elegante y natural
 
-SINTONIA_INICIO_PATH = "sintonia_inicio.mp3"
-SINTONIA_FINAL_PATH = "sintonia_final.mp3"
+# Busqueda flexible de sintonias (soporta .mp4, .mp3, .m4a, .wav)
+CANDIDATOS_INICIO = [
+    "sintonia_inicio.mp4", "sintonia_inicio.mp3", "sintonia_inicio.m4a", "sintonia_inicio.wav",
+    "cabecera.mp4", "cabecera.mp3", "inicio.mp4", "inicio.mp3"
+]
+CANDIDATOS_FINAL = [
+    "sintonia_final.mp4", "sintonia_final.mp3", "sintonia_final.m4a", "sintonia_final.wav",
+    "cierre.mp4", "cierre.mp3", "final.mp4", "final.mp3", "sintonia.mp4", "sintonia.mp3"
+]
 
 MP3_CORTO = "elche-corto.mp3"
 MP3_LARGO = "meteo-detallado.mp3"
 
-# Endpoints indicados de el-tiempo.net
 API_URLS = {
     "elche": "https://api.el-tiempo.net/json/v3/provincias/03/municipios/03065",
     "general": "https://api.el-tiempo.net/json/v3/general",
@@ -34,7 +41,6 @@ API_URLS = {
     "playas": "https://api.el-tiempo.net/json/v3/provincias/03/playas",
 }
 
-# Endpoints directos oficiales de AEMET (XML/RSS publicos sin clave)
 AEMET_URLS = {
     "avisos_cv": "https://www.aemet.es/documentos_d/eltiempo/prediccion/avisos/rss/CAP_AFAC77_RSS.xml",
     "elche_diario": "https://www.aemet.es/xml/municipios/localidad_03065.xml",
@@ -45,21 +51,21 @@ AEMET_URLS = {
 }
 
 HTTP_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; RadioMaitinoMeteo/2.0)"
+    "User-Agent": "Mozilla/5.0 (compatible; BoletinMeteoRadio/3.0)"
 }
 
-DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 MESES = [
     "", "enero", "febrero", "marzo", "abril", "mayo", "junio",
     "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"
 ]
 
 DIRECCIONES_VIENTO = {
-    "N": "del norte",
-    "S": "del sur",
-    "E": "del este, de levante",
-    "O": "del oeste, de poniente",
-    "W": "del oeste, de poniente",
+    "N": "de componente norte",
+    "S": "de componente sur",
+    "E": "de componente este, levante",
+    "O": "de componente oeste, poniente",
+    "W": "de componente oeste, poniente",
     "NE": "del noreste, gregal",
     "NO": "del noroeste",
     "NW": "del noroeste",
@@ -70,7 +76,66 @@ DIRECCIONES_VIENTO = {
 }
 
 
-# ================= DESCARGA SEGURA DE DATOS =================
+# ================= UTILIDADES DE FECHA Y HORA EXACTAS =================
+def obtener_reloj_boletin() -> datetime.datetime:
+    """Obtiene la hora local de Espana y ajusta al boletin horario correspondiente."""
+    ahora = datetime.datetime.now(TZ_MADRID)
+    # Si el cron de las :00 arranca a las 09:59 o 10:03, fijamos la hora en punto mas cercana
+    if ahora.minute >= 55:
+        ahora = (ahora + datetime.timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    return ahora
+
+
+def etiqueta_fecha_completa(fecha: datetime.date, incluir_mes: bool = True) -> str:
+    """Devuelve por ejemplo: 'lunes 28 de diciembre' o 'martes 29'."""
+    nombre_dia = DIAS_SEMANA[fecha.weekday()]
+    dia_txt = "uno" if fecha.day == 1 else str(fecha.day)
+    if incluir_mes:
+        return f"{nombre_dia} {dia_txt} de {MESES[fecha.month]}"
+    return f"{nombre_dia} {dia_txt}"
+
+
+def locucion_hora_en_punto(hora_24: int) -> str:
+    """Convierte 0-23 en expresion radiofonica natural."""
+    h = hora_24 % 24
+    nombres = {
+        0: "las doce de la medianoche",
+        1: "la una de la madrugada",
+        2: "las dos de la madrugada",
+        3: "las tres de la madrugada",
+        4: "las cuatro de la madrugada",
+        5: "las cinco de la madrugada",
+        6: "las seis de la mañana",
+        7: "las siete de la mañana",
+        8: "las ocho de la mañana",
+        9: "las nueve de la mañana",
+        10: "las diez de la mañana",
+        11: "las once de la mañana",
+        12: "las doce del mediodía",
+        13: "la una de la tarde",
+        14: "las dos de la tarde",
+        15: "las tres de la tarde",
+        16: "las cuatro de la tarde",
+        17: "las cinco de la tarde",
+        18: "las seis de la tarde",
+        19: "las siete de la tarde",
+        20: "las ocho de la tarde",
+        21: "las nueve de la noche",
+        22: "las diez de la noche",
+        23: "las once de la noche",
+    }
+    return nombres.get(h, f"las {h} horas")
+
+
+def saludo_formal(hora_24: int) -> str:
+    if 6 <= hora_24 < 13:
+        return "Muy buenos días"
+    if 13 <= hora_24 < 21:
+        return "Muy buenas tardes"
+    return "Muy buenas noches"
+
+
+# ================= DESCARGA Y LIMPIEZA FONETICA =================
 def fetch_json(url: str) -> dict:
     try:
         r = requests.get(url, headers=HTTP_HEADERS, timeout=15)
@@ -86,15 +151,13 @@ def fetch_xml(url: str):
     try:
         r = requests.get(url, headers=HTTP_HEADERS, timeout=15)
         if r.status_code == 200:
-            # AEMET usa ISO-8859-15 en muchos XML; ElementTree lo lee desde bytes
             return ET.fromstring(r.content)
     except Exception as exc:
         print(f"[AVISO] Fallo XML en {url}: {exc}")
     return None
 
 
-# ================= LIMPIEZA FONETICA PARA RADIO =================
-def limpiar_para_locucion(texto: str) -> str:
+def pulir_locucion(texto: str) -> str:
     if not texto:
         return ""
     t = str(texto)
@@ -104,41 +167,13 @@ def limpiar_para_locucion(texto: str) -> str:
     t = re.sub(r"\bkm/h\b", "kilómetros por hora", t, flags=re.IGNORECASE)
     t = re.sub(r"\bm/s\b", "metros por segundo", t, flags=re.IGNORECASE)
     t = re.sub(r"\bAEMET\b", "la Agencia Estatal de Meteorología", t)
-    t = re.sub(r"\bC\.\s*Valenciana\b", "Comunitat Valenciana", t)
-    # Temperaturas negativas: -3 grados -> 3 grados bajo cero
+    t = re.sub(r"\bC\.\s*Valenciana\b", "la Comunitat Valenciana", t)
     t = re.sub(r"-(\d+)\s*grados", r"\1 grados bajo cero", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t
 
 
-def formatear_hora_radio(dt: datetime.datetime) -> str:
-    h = dt.hour
-    if h == 0:
-        return "las doce de la medianoche"
-    if h == 1:
-        return "la una de la madrugada"
-    if 2 <= h <= 5:
-        return f"las {h} de la madrugada"
-    if 6 <= h <= 11:
-        return f"las {h} de la mañana"
-    if h == 12:
-        return "las doce del mediodía"
-    if h == 13:
-        return "la una de la tarde"
-    if 14 <= h <= 20:
-        return f"las {h - 12} de la tarde"
-    return f"las {h - 12} de la noche"
-
-
-def saludo_segun_hora(dt: datetime.datetime) -> str:
-    if 6 <= dt.hour < 13:
-        return "Buenos días"
-    if 13 <= dt.hour < 21:
-        return "Buenas tardes"
-    return "Buenas noches"
-
-
-# ================= PARSEO DE AVISOS Y PREVISIONES =================
+# ================= EXTRACCION RIGUROSA POR FECHA CALENDARIO =================
 def obtener_avisos_alicante() -> list[str]:
     root = fetch_xml(AEMET_URLS["avisos_cv"])
     avisos = []
@@ -149,24 +184,26 @@ def obtener_avisos_alicante() -> list[str]:
     for item in root.findall(".//item"):
         titulo = (item.findtext("title") or "").strip()
         desc = (item.findtext("description") or "").strip()
-        texto_completo = f"{titulo}. {desc}"
-        low = texto_completo.lower()
+        low = f"{titulo} {desc}".lower()
 
         if "no hay avisos" in low or "estado completo" in low:
             continue
 
-        # Filtramos avisos que afecten a Alicante o a toda la Comunitat
-        claves_alicante = ["alicante", "alacant", "litoral sur", "litoral norte", "interior de alicante"]
-        if any(k in low for k in claves_alicante):
-            limpio = limpiar_para_locucion(titulo)
+        claves = ["alicante", "alacant", "litoral sur", "litoral norte", "interior de alicante"]
+        if any(k in low for k in claves):
+            limpio = pulir_locucion(titulo)
             if limpio and limpio not in vistos:
                 vistos.add(limpio)
                 avisos.append(limpio)
-
     return avisos
 
 
 def extraer_datos_elche(json_elche: dict, xml_diario, xml_horario, ahora: datetime.datetime) -> dict:
+    fecha_hoy = ahora.date()
+    fecha_manana = fecha_hoy + datetime.timedelta(days=1)
+    hoy_iso = fecha_hoy.strftime("%Y-%m-%d")
+    manana_iso = fecha_manana.strftime("%Y-%m-%d")
+
     info = {
         "temp_actual": None,
         "cielo_actual": "",
@@ -175,15 +212,16 @@ def extraer_datos_elche(json_elche: dict, xml_diario, xml_horario, ahora: dateti
         "humedad": None,
         "viento_vel": None,
         "viento_dir": "",
-        "lluvia_hoy": None,
+        "prob_lluvia_hoy": 0,
         "uv_max": None,
         "sens_max": None,
         "sens_min": None,
         "tramos_horas": [],
-        "proximos_dias": [],
+        "manana": None,
+        "siguientes_dias": [],
     }
 
-    # 1. Datos desde api.el-tiempo.net (Elche 03065)
+    # 1. API JSON Elche
     if json_elche:
         info["temp_actual"] = json_elche.get("temperatura_actual")
         sky = json_elche.get("stateSky")
@@ -199,24 +237,21 @@ def extraer_datos_elche(json_elche: dict, xml_diario, xml_horario, ahora: dateti
 
         info["humedad"] = json_elche.get("humedad")
         info["viento_vel"] = json_elche.get("viento")
-        info["lluvia_hoy"] = json_elche.get("lluvia")
+        lluvia_raw = str(json_elche.get("lluvia") or "0")
+        if lluvia_raw.isdigit():
+            info["prob_lluvia_hoy"] = int(lluvia_raw)
 
-    # 2. Datos desde XML Horario oficial de AEMET (evolucion hora a hora)
+    # 2. XML Horario AEMET (comparando fecha exacta YYYY-MM-DD y hora real)
     if xml_horario is not None:
-        hoy_str = ahora.strftime("%Y-%m-%d")
-        manana_str = (ahora + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        horas_recogidas = []
-
+        tramos = []
         for dia_node in xml_horario.findall(".//dia"):
-            fecha_dia = dia_node.attrib.get("fecha", "")
-            if fecha_dia not in (hoy_str, manana_str):
+            f_str = dia_node.attrib.get("fecha", "")
+            if f_str not in (hoy_iso, manana_iso):
                 continue
 
+            f_date = datetime.date.fromisoformat(f_str)
             temps_h = {n.attrib.get("periodo"): n.text for n in dia_node.findall("temperatura") if n.text}
-            cielos_h = {
-                n.attrib.get("periodo"): n.attrib.get("descripcion", "")
-                for n in dia_node.findall("estado_cielo")
-            }
+            cielos_h = {n.attrib.get("periodo"): n.attrib.get("descripcion", "") for n in dia_node.findall("estado_cielo")}
             hum_h = {n.attrib.get("periodo"): n.text for n in dia_node.findall("humedad_relativa") if n.text}
             prec_h = {n.attrib.get("periodo"): n.text for n in dia_node.findall("precipitacion") if n.text}
             viento_h = {}
@@ -227,64 +262,73 @@ def extraer_datos_elche(json_elche: dict, xml_diario, xml_horario, ahora: dateti
                 if per and (d_txt or v_txt):
                     viento_h[per] = (d_txt or "", v_txt or "")
 
-            for periodo_str in sorted(temps_h.keys()):
-                if not periodo_str or not periodo_str.isdigit():
+            for per_str in sorted(temps_h.keys()):
+                if not per_str or not per_str.isdigit():
                     continue
-                h_int = int(periodo_str)
-                dt_punto = datetime.datetime.strptime(fecha_dia, "%Y-%m-%d").replace(
-                    hour=h_int, tzinfo=TZ_MADRID
+                h_int = int(per_str)
+                dt_tramo = datetime.datetime(
+                    f_date.year, f_date.month, f_date.day, h_int, 0, tzinfo=TZ_MADRID
                 )
-                # Rellenar temperatura actual si la API JSON no respondio
-                if fecha_dia == hoy_str and h_int == ahora.hour:
-                    if not info["temp_actual"]:
-                        info["temp_actual"] = temps_h.get(periodo_str)
-                    if not info["cielo_actual"]:
-                        info["cielo_actual"] = cielos_h.get(periodo_str, "")
-                    if not info["humedad"]:
-                        info["humedad"] = hum_h.get(periodo_str)
-                    if periodo_str in viento_h and not info["viento_vel"]:
-                        info["viento_dir"], info["viento_vel"] = viento_h[periodo_str]
 
-                if dt_punto >= ahora and len(horas_recogidas) < 12:
-                    d_cod, v_val = viento_h.get(periodo_str, ("", ""))
-                    horas_recogidas.append({
-                        "hora": h_int,
-                        "dia": "hoy" if fecha_dia == hoy_str else "mañana",
-                        "temp": temps_h.get(periodo_str, ""),
-                        "cielo": cielos_h.get(periodo_str, ""),
-                        "prec": prec_h.get(periodo_str, "0"),
+                # Respaldo de dato actual exacto de esta hora
+                if f_str == hoy_iso and h_int == ahora.hour:
+                    if not info["temp_actual"]:
+                        info["temp_actual"] = temps_h.get(per_str)
+                    if not info["cielo_actual"]:
+                        info["cielo_actual"] = cielos_h.get(per_str, "")
+                    if not info["humedad"]:
+                        info["humedad"] = hum_h.get(per_str)
+                    if per_str in viento_h and not info["viento_vel"]:
+                        d_cod, v_val = viento_h[per_str]
+                        info["viento_dir"] = DIRECCIONES_VIENTO.get(d_cod, "")
+                        info["viento_vel"] = v_val
+
+                # Solo guardamos horas futuras respecto al reloj actual
+                if dt_tramo > ahora and len(tramos) < 14:
+                    d_cod, v_val = viento_h.get(per_str, ("", ""))
+                    es_manana = (f_date == fecha_manana)
+                    ref_dia = (
+                        f"de mañana {etiqueta_fecha_completa(f_date, incluir_mes=False)}"
+                        if es_manana
+                        else "de hoy"
+                    )
+                    tramos.append({
+                        "hora_int": h_int,
+                        "hora_voz": locucion_hora_en_punto(h_int),
+                        "ref_dia": ref_dia,
+                        "temp": temps_h.get(per_str, ""),
+                        "cielo": cielos_h.get(per_str, ""),
+                        "prec": prec_h.get(per_str, "0"),
                         "viento_dir": DIRECCIONES_VIENTO.get(d_cod, ""),
                         "viento_vel": v_val,
                     })
+        info["tramos_horas"] = tramos
 
-        info["tramos_horas"] = horas_recogidas
-
-    # 3. Datos desde XML 7 dias oficial de AEMET
+    # 3. XML Diario 7 dias AEMET (indexado estrictamente por fecha YYYY-MM-DD, nunca por posicion ciega)
     if xml_diario is not None:
-        dias_nodes = xml_diario.findall(".//prediccion/dia")
-        for idx, dnode in enumerate(dias_nodes[:5]):
-            fecha_attr = dnode.attrib.get("fecha", "")
+        for dnode in xml_diario.findall(".//prediccion/dia"):
+            f_attr = dnode.attrib.get("fecha", "")
+            try:
+                f_nodo = datetime.date.fromisoformat(f_attr)
+            except ValueError:
+                continue
+
+            # Ignoramos cualquier dia pasado (ej. ayer si el XML aun lo arrastra)
+            if f_nodo < fecha_hoy:
+                continue
+
             tmax = dnode.findtext("temperatura/maxima")
             tmin = dnode.findtext("temperatura/minima")
             smax = dnode.findtext("sens_termica/maxima")
             smin = dnode.findtext("sens_termica/minima")
             uv = dnode.findtext("uv_max")
 
-            # Probabilidad de precipitacion maxima del dia
-            probs = [
-                int(p.text) for p in dnode.findall("prob_precipitacion")
-                if p.text and p.text.isdigit()
-            ]
+            probs = [int(p.text) for p in dnode.findall("prob_precipitacion") if p.text and p.text.isdigit()]
             prob_max = max(probs) if probs else 0
 
-            # Descripcion de cielo representativa
-            cielos = [
-                c.attrib.get("descripcion") for c in dnode.findall("estado_cielo")
-                if c.attrib.get("descripcion")
-            ]
+            cielos = [c.attrib.get("descripcion") for c in dnode.findall("estado_cielo") if c.attrib.get("descripcion")]
             cielo_rep = cielos[0] if cielos else "cielos poco nubosos"
 
-            # Viento representativo
             v_dir, v_vel = "", ""
             for vn in dnode.findall("viento"):
                 vd = vn.findtext("direccion")
@@ -294,205 +338,188 @@ def extraer_datos_elche(json_elche: dict, xml_diario, xml_horario, ahora: dateti
                     v_vel = vv
                     break
 
-            if idx == 0:
+            ficha_dia = {
+                "fecha": f_nodo,
+                "etiqueta_larga": etiqueta_fecha_completa(f_nodo, incluir_mes=True),
+                "etiqueta_corta": etiqueta_fecha_completa(f_nodo, incluir_mes=False),
+                "tmax": tmax,
+                "tmin": tmin,
+                "prob_lluvia": prob_max,
+                "cielo": cielo_rep,
+                "viento_dir": v_dir,
+                "viento_vel": v_vel,
+            }
+
+            if f_nodo == fecha_hoy:
                 info["tmax_hoy"] = info["tmax_hoy"] or tmax
                 info["tmin_hoy"] = info["tmin_hoy"] or tmin
                 info["sens_max"] = smax
                 info["sens_min"] = smin
                 info["uv_max"] = uv
-                if info["lluvia_hoy"] is None:
-                    info["lluvia_hoy"] = str(prob_max)
+                info["prob_lluvia_hoy"] = max(info["prob_lluvia_hoy"], prob_max)
                 if not info["cielo_actual"]:
                     info["cielo_actual"] = cielo_rep
                 if not info["viento_dir"] and v_dir:
                     info["viento_dir"] = v_dir
                 if not info["viento_vel"] and v_vel:
                     info["viento_vel"] = v_vel
-            else:
-                try:
-                    dt_d = datetime.datetime.strptime(fecha_attr, "%Y-%m-%d")
-                    nombre_dia = DIAS[dt_d.weekday()]
-                except Exception:
-                    nombre_dia = f"día {idx}"
-                info["proximos_dias"].append({
-                    "nombre_dia": nombre_dia,
-                    "tmax": tmax,
-                    "tmin": tmin,
-                    "prob_lluvia": prob_max,
-                    "cielo": cielo_rep,
-                    "viento_dir": v_dir,
-                    "viento_vel": v_vel,
-                })
+            elif f_nodo == fecha_manana:
+                info["manana"] = ficha_dia
+            elif f_nodo > fecha_manana and len(info["siguientes_dias"]) < 4:
+                info["siguientes_dias"].append(ficha_dia)
 
     return info
 
 
-def extraer_texto_narrativo(json_obj: dict) -> tuple[str, str]:
-    """Extrae los textos narrativos 'today' y 'tomorrow' de el-tiempo.net (provincia o general)."""
+def extraer_narrativa_oficial(json_obj: dict) -> tuple[str, str]:
     hoy_txt, man_txt = "", ""
     if not json_obj:
         return hoy_txt, man_txt
 
-    t_node = json_obj.get("today")
-    if isinstance(t_node, dict):
-        p = t_node.get("p")
-        hoy_txt = " ".join(p) if isinstance(p, list) else str(p or "")
-    elif isinstance(t_node, str):
-        hoy_txt = t_node
+    for clave, destino in (("today", "hoy"), ("tomorrow", "man")):
+        nodo = json_obj.get(clave)
+        texto = ""
+        if isinstance(nodo, dict):
+            p = nodo.get("p")
+            texto = " ".join(p) if isinstance(p, list) else str(p or "")
+        elif isinstance(nodo, str):
+            texto = nodo
+        if destino == "hoy":
+            hoy_txt = pulir_locucion(texto)
+        else:
+            man_txt = pulir_locucion(texto)
 
-    m_node = json_obj.get("tomorrow")
-    if isinstance(m_node, dict):
-        p = m_node.get("p")
-        man_txt = " ".join(p) if isinstance(p, list) else str(p or "")
-    elif isinstance(m_node, str):
-        man_txt = m_node
-
-    return limpiar_para_locucion(hoy_txt), limpiar_para_locucion(man_txt)
+    return hoy_txt, man_txt
 
 
-def extraer_resumen_playas(json_playas: dict) -> list[str]:
-    frases = []
-
-    # 1. Intentamos primero desde el JSON de playas de Alicante (api.el-tiempo.net)
-    lista_json = []
-    if isinstance(json_playas, dict):
-        for k in ("playas", "items", "data"):
-            if isinstance(json_playas.get(k), list):
-                lista_json = json_playas[k]
-                break
-
-    # 2. Complementamos/aseguramos con los XML directos de AEMET de playas clave
-    playas_aemet = [
-        ("Arenales del Sol, en la costa de Elche", AEMET_URLS["playa_arenales"]),
-        ("las playas de Santa Pola", AEMET_URLS["playa_santapola"]),
-        ("la playa del Postiguet, en Alicante capital", AEMET_URLS["playa_postiguet"]),
+def extraer_estado_playas() -> list[str]:
+    playas = [
+        ("En el litoral ilicitano, a la altura de Arenales del Sol", AEMET_URLS["playa_arenales"]),
+        ("En la costa vecina de Santa Pola", AEMET_URLS["playa_santapola"]),
+        ("Y en la bahía de Alicante, con referencia en la playa del Postiguet", AEMET_URLS["playa_postiguet"]),
     ]
+    partes_mar = []
 
-    for nombre_playa, url_xml in playas_aemet:
-        root = fetch_xml(url_xml)
+    for intro, url in playas:
+        root = fetch_xml(url)
         if root is None:
             continue
         dia = root.find(".//prediccion/dia")
         if dia is None:
             continue
+
         cielo = dia.find("estado_cielo")
         viento = dia.find("viento")
         oleaje = dia.find("oleaje")
         t_agua = dia.find("t_agua")
         t_max = dia.find("t_maxima")
 
-        desc_cielo = cielo.attrib.get("descripcion1", "") if cielo is not None else ""
-        desc_viento = viento.attrib.get("descripcion1", "") if viento is not None else ""
-        desc_oleaje = oleaje.attrib.get("descripcion1", "") if oleaje is not None else ""
-        val_agua = t_agua.attrib.get("valor1", "") if t_agua is not None else ""
-        val_tmax = t_max.attrib.get("valor1", "") if t_max is not None else ""
+        d_cielo = cielo.attrib.get("descripcion1", "").lower() if cielo is not None else ""
+        d_viento = viento.attrib.get("descripcion1", "").lower() if viento is not None else ""
+        d_oleaje = oleaje.attrib.get("descripcion1", "").lower() if oleaje is not None else ""
+        v_agua = t_agua.attrib.get("valor1", "") if t_agua is not None else ""
+        v_tmax = t_max.attrib.get("valor1", "") if t_max is not None else ""
 
-        partes = [f"En {nombre_playa}"]
-        if desc_cielo:
-            partes.append(f"encontramos {desc_cielo.lower()}")
-        if desc_oleaje:
-            partes.append(f"con {desc_oleaje.lower()}")
-        if desc_viento:
-            partes.append(f"viento {desc_viento.lower()}")
-        if val_agua:
-            partes.append(f"y una temperatura del agua del mar de {val_agua} grados")
-        if val_tmax:
-            partes.append(f"con máxima en la arena en torno a los {val_tmax} grados")
+        detalles = []
+        if d_cielo:
+            detalles.append(f"se presenta {d_cielo}")
+        if d_oleaje:
+            detalles.append(f"con {d_oleaje}")
+        if d_viento:
+            detalles.append(f"régimen de viento {d_viento}")
+        if v_agua:
+            detalles.append(f"temperatura superficial del agua en {v_agua} grados")
+        if v_tmax:
+            detalles.append(f"y máxima prevista junto al mar de {v_tmax} grados")
 
-        frases.append(limpiar_para_locucion(", ".join(partes) + "."))
+        if detalles:
+            partes_mar.append(pulir_locucion(f"{intro}, {', '.join(detalles)}."))
 
-    if not frases and lista_json:
-        nombres = [p.get("nombre", "") for p in lista_json[:4] if isinstance(p, dict) and p.get("nombre")]
-        if nombres:
-            frases.append(
-                f"En el litoral provincial, playas como {', '.join(nombres)} mantienen seguimiento "
-                "activo con brisas costeras moderadas y estado de la mar tranquilo en general."
-            )
-
-    return frases
+    return partes_mar
 
 
-# ================= REDACCION DE GUIONES DE RADIO =================
-def construir_guion_corto(ahora: datetime.datetime, avisos: list[str], elche: dict, prov_hoy: str) -> str:
-    """Guion pensado para ~75-90 seg de voz + cabecera + cierre = 1:45 exacto."""
-    dia_sem = DIAS[ahora.weekday()]
-    fecha_voz = f"{dia_sem} {ahora.day} de {MESES[ahora.month]}"
-    hora_voz = formatear_hora_radio(ahora)
-    saludo = saludo_segun_hora(ahora)
+# ================= GUIONES ELEGANTES DE BOLETIN METEOROLOGICO =================
+def redactar_boletin_corto(ahora: datetime.datetime, avisos: list[str], elche: dict, prov_hoy: str) -> str:
+    fecha_hoy_voz = etiqueta_fecha_completa(ahora.date(), incluir_mes=True)
+    hora_voz = locucion_hora_en_punto(ahora.hour)
+    saludo = saludo_formal(ahora.hour)
 
-    bloques = [
-        f"{saludo}. Conectamos con la información meteorológica actualizada a {hora_voz} "
-        f"de este {fecha_voz}. Repasamos al instante la situación en Elche y su entorno."
+    guion = [
+        f"{saludo}. Boletín meteorológico correspondiente a {hora_voz} "
+        f"de hoy, {fecha_hoy_voz}, con la previsión actualizada para Elche y su comarca."
     ]
 
     if avisos:
-        resumen_aviso = " ".join(avisos[:2])
-        bloques.append(
-            f"Atención antes de nada a los avisos oficiales activos de la Agencia Estatal de Meteorología "
-            f"en nuestra provincia: {resumen_aviso}."
+        guion.append(
+            f"Destacamos en portada la activación de avisos oficiales por parte de la Agencia Estatal "
+            f"de Meteorología en la provincia de Alicante: {' '.join(avisos[:2])}."
         )
     else:
-        bloques.append(
-            "En este momento no hay avisos meteorológicos adversos activos en el término municipal de Elche "
-            "ni en el litoral sur de Alicante, por lo que predomina la normalidad."
+        guion.append(
+            "La jornada transcurre con estabilidad en lo relativo a vigilancia meteorológica, "
+            "sin avisos adversos activos en el término municipal de Elche ni en el litoral sur alicantino."
         )
 
-    # Estado actual Elche
-    t_act = elche.get("temp_actual") or elche.get("tmax_hoy") or "suave"
-    cielo = (elche.get("cielo_actual") or "cielos variables").lower()
+    # Observacion actual en Elche
+    t_act = elche.get("temp_actual") or elche.get("tmax_hoy")
+    cielo = (elche.get("cielo_actual") or "cielos poco nubosos").lower()
     tmax = elche.get("tmax_hoy")
     tmin = elche.get("tmin_hoy")
     hum = elche.get("humedad")
     v_vel = elche.get("viento_vel")
     v_dir = elche.get("viento_dir")
 
-    frase_actual = f"Ahora mismo en Elche registramos una temperatura que ronda los {t_act} grados, con {cielo}."
+    bloque_actual = f"En la observación actual sobre Elche se registran {t_act} grados bajo {cielo}."
     if tmax and tmin:
-        frase_actual += f" A lo largo de la jornada de hoy los termómetros se mueven entre una mínima de {tmin} grados y una máxima de {tmax} grados."
+        bloque_actual += (
+            f" Durante el día de hoy, las temperaturas oscilarán en la ciudad entre "
+            f"una mínima de {tmin} grados y una máxima de {tmax} grados."
+        )
     if hum:
-        frase_actual += f" La humedad relativa se sitúa en el {hum} por ciento"
-        if v_vel:
-            frase_actual += f", acompañada de viento {v_dir} a unos {v_vel} kilómetros por hora."
+        bloque_actual += f" La humedad relativa del aire se sitúa en el {hum} por ciento"
+        if v_vel and str(v_vel) != "0":
+            bloque_actual += f", con viento {v_dir} en torno a los {v_vel} kilómetros por hora."
         else:
-            frase_actual += "."
-    bloques.append(limpiar_para_locucion(frase_actual))
+            bloque_actual += ", con vientos flojos variables."
+    guion.append(pulir_locucion(bloque_actual))
 
-    # Proximas horas
-    horas = elche.get("tramos_horas", [])
-    if len(horas) >= 3:
-        h1, h2 = horas[1], horas[min(4, len(horas) - 1)]
-        bloques.append(
-            f"En las próximas horas en la ciudad ilicitana, hacia las {h1['hora']} horas tendremos "
-            f"unos {h1['temp']} grados con {(h1['cielo'] or 'ambiente estable').lower()}, "
-            f"mientras que de cara a las {h2['hora']} horas el termómetro marcará alrededor de {h2['temp']} grados."
+    # Evolucion proximas horas
+    tramos = elche.get("tramos_horas", [])
+    if len(tramos) >= 3:
+        t1 = tramos[1]
+        t2 = tramos[min(4, len(tramos) - 1)]
+        guion.append(
+            f"En cuanto a la evolución inmediata, de cara a {t1['hora_voz']} {t1['ref_dia']} "
+            f"se esperan {t1['temp']} grados con {(t1['cielo'] or 'ambiente estable').lower()}, "
+            f"situándose el termómetro alrededor de los {t2['temp']} grados hacia {t2['hora_voz']} {t2['ref_dia']}."
         )
 
-    # Pincelada provincial corta + manana
-    if prov_hoy:
-        primera_frase_prov = prov_hoy.split(".")[0].strip()
-        if primera_frase_prov:
-            bloques.append(f"En el conjunto de la provincia de Alicante, {primera_frase_prov.lower()}.")
-
-    prox = elche.get("proximos_dias", [])
-    if prox:
-        m = prox[0]
-        lluvia_txt = (
-            f"con una probabilidad de lluvia del {m['prob_lluvia']} por ciento"
-            if m["prob_lluvia"] >= 20
-            else "sin precipitaciones destacables a la vista"
+    # Avance de manana con dia y numero exacto
+    man = elche.get("manana")
+    if man:
+        txt_lluvia = (
+            f"y una probabilidad de precipitaciones del {man['prob_lluvia']} por ciento"
+            if man["prob_lluvia"] >= 20
+            else "sin probabilidad significativa de precipitaciones"
         )
-        bloques.append(
-            f"Y adelantando la previsión para mañana {m['nombre_dia']} en Elche, esperamos "
-            f"{m['cielo'].lower()}, temperaturas entre los {m['tmin']} y los {m['tmax']} grados, {lluvia_txt}."
+        guion.append(
+            f"Por lo que respecta a mañana, {man['etiqueta_larga']}, se prevé en Elche una jornada de "
+            f"{man['cielo'].lower()}, con valores térmicos comprendidos entre los {man['tmin']} grados "
+            f"de mínima y los {man['tmax']} grados de máxima, {txt_lluvia}."
         )
+    elif prov_hoy:
+        resumen_prov = prov_hoy.split(".")[0].strip()
+        if resumen_prov:
+            guion.append(f"En el ámbito provincial alicantino, {resumen_prov.lower()}.")
 
-    bloques.append(
-        "Actualizamos estos datos cada sesenta minutos. Gracias por acompañarnos y muy buena jornada."
+    guion.append(
+        "Concluimos aquí este avance meteorológico para Elche, que actualizamos puntualmente cada hora. "
+        "Gracias por su atención."
     )
-    return " ".join(bloques)
+    return " ".join(guion)
 
 
-def construir_guion_largo(
+def redactar_boletin_detallado(
     ahora: datetime.datetime,
     avisos: list[str],
     elche: dict,
@@ -502,37 +529,36 @@ def construir_guion_largo(
     gen_man: str,
     playas_info: list[str],
 ) -> str:
-    """Guion completo pensado para ~4.5 - 5.3 min de voz + cabecera + cierre = 6:00 exactos."""
-    dia_sem = DIAS[ahora.weekday()]
-    fecha_voz = f"{dia_sem} {ahora.day} de {MESES[ahora.month]} de {ahora.year}"
-    hora_voz = formatear_hora_radio(ahora)
-    saludo = saludo_segun_hora(ahora)
+    fecha_hoy_voz = f"{etiqueta_fecha_completa(ahora.date(), incluir_mes=True)} de {ahora.year}"
+    fecha_manana = ahora.date() + datetime.timedelta(days=1)
+    etiqueta_manana = etiqueta_fecha_completa(fecha_manana, incluir_mes=True)
+    hora_voz = locucion_hora_en_punto(ahora.hour)
+    saludo = saludo_formal(ahora.hour)
 
-    bloques = [
-        f"{saludo} y bienvenidos al boletín meteorológico especial y detallado. "
-        f"Son {hora_voz} de este {fecha_voz}, y abrimos nuestro repaso horario con todos los datos "
-        f"actualizados de la Agencia Estatal de Meteorología para Elche, las comarcas y playas de la "
-        f"provincia de Alicante, y la evolución general en el resto de España."
+    guion = [
+        f"{saludo}. Iniciamos la edición extensa del boletín meteorológico correspondiente a {hora_voz} "
+        f"de hoy, {fecha_hoy_voz}. En los próximos minutos analizamos al detalle el estado de la atmósfera "
+        f"en Elche y sus pedanías, el pronóstico marítimo para las playas de Alicante, la previsión "
+        f"por comarcas y la tendencia sinóptica general."
     ]
 
-    # 1. Bloque de avisos
+    # 1. Capitulo de avisos oficiales
     if avisos:
-        detalle_avisos = " Además, ".join(avisos[:4])
-        bloques.append(
-            f"Comenzamos en primer lugar con el capítulo de vigilancia y avisos meteorológicos activos. "
-            f"Mucha precaución porque contamos con avisos oficiales en la provincia de Alicante: {detalle_avisos}. "
-            f"Recomendamos extremar la atención en desplazamientos y seguir las actualizaciones horarias."
+        guion.append(
+            f"Abrimos este informe con el apartado de vigilancia meteorológica. La Agencia Estatal de "
+            f"Meteorología mantiene activos los siguientes avisos oficiales en la provincia de Alicante: "
+            f"{' Asimismo, '.join(avisos[:4])}. Se recomienda prestar especial atención a la evolución "
+            f"en las próximas horas."
         )
     else:
-        bloques.append(
-            "Abrimos el capítulo de vigilancia confirmando buenas noticias: según el último parte oficial "
-            "del sistema Meteoalerta de la Agencia Estatal de Meteorología, en esta hora no existen avisos "
-            "activos por fenómenos adversos ni en Elche, ni en el Baix Vinalopó, ni en el resto de zonas "
-            "de aviso del norte, interior o litoral sur de la provincia de Alicante."
+        guion.append(
+            "En el capítulo de vigilancia meteorológica, el mapa oficial de avisos de la Agencia Estatal "
+            "de Meteorología permanece despejado de alertas en toda la provincia de Alicante, tanto en el "
+            "Baix Vinalopó y el litoral sur como en las comarcas de montaña y el litoral norte."
         )
 
-    # 2. Analisis profundo de Elche
-    t_act = elche.get("temp_actual") or elche.get("tmax_hoy") or "templada"
+    # 2. Radiografia completa de Elche hoy
+    t_act = elche.get("temp_actual") or elche.get("tmax_hoy") or "suaves"
     cielo = (elche.get("cielo_actual") or "cielos poco nubosos").lower()
     tmax = elche.get("tmax_hoy") or "--"
     tmin = elche.get("tmin_hoy") or "--"
@@ -540,217 +566,220 @@ def construir_guion_largo(
     smin = elche.get("sens_min") or tmin
     hum = elche.get("humedad") or "moderada"
     v_vel = elche.get("viento_vel") or "flojo"
-    v_dir = elche.get("viento_dir") or "variable"
-    lluvia = elche.get("lluvia_hoy") or "0"
+    v_dir = elche.get("viento_dir") or "de dirección variable"
+    prob_lluvia = elche.get("prob_lluvia_hoy", 0)
     uv = elche.get("uv_max")
 
-    uv_frase = f" El índice ultravioleta máximo previsto alcanza un nivel de {uv}." if uv else ""
-    bloques.append(
-        limpiar_para_locucion(
-            f"Ponemos ya la lupa sobre Elche y sus pedanías, desde el casco urbano y el Camp d'Elx hasta "
-            f"la franja costera de El Altet, Arenales del Sol y La Marina. En el registro actual nos movemos "
-            f"en torno a los {t_act} grados bajo {cielo}. Para el conjunto del día de hoy, la horquilla térmica "
-            f"oscila entre una mínima de {tmin} grados y una máxima de {tmax} grados, mientras que la sensación "
-            f"térmica real varía entre los {smin} y los {smax} grados. La humedad relativa marca un {hum} por ciento, "
-            f"el riesgo o acumulado de precipitación se sitúa en torno al {lluvia} por ciento, y el viento sopla "
-            f"{v_dir} con velocidades cercanas a los {v_vel} kilómetros por hora.{uv_frase}"
+    frase_uv = f" El índice máximo de radiación ultravioleta se sitúa en nivel {uv}." if uv else ""
+    frase_lluvia = (
+        f"una probabilidad de precipitación estimada en el {prob_lluvia} por ciento"
+        if prob_lluvia >= 15
+        else "ausencia de precipitaciones significativas"
+    )
+
+    guion.append(
+        pulir_locucion(
+            f"Nos detenemos en primer lugar en el término municipal de Elche, abarcando el núcleo urbano, "
+            f"el Camp d'Elx y las pedanías costeras de El Altet, Los Arenales del Sol y La Marina. "
+            f"A esta hora la temperatura se sitúa en torno a los {t_act} grados, predominando {cielo}. "
+            f"Los valores extremos previstos para este {etiqueta_fecha_completa(ahora.date(), incluir_mes=False)} "
+            f"quedan fijados entre una mínima de {tmin} grados y una máxima de {tmax} grados, con una sensación "
+            f"térmica comprendida entre los {smin} y los {smax} grados. Completan el cuadro local una humedad "
+            f"relativa del {hum} por ciento, {frase_lluvia}, y viento {v_dir} con rachas medias cercanas "
+            f"a los {v_vel} kilómetros por hora.{frase_uv}"
         )
     )
 
-    # 3. Evolucion hora a hora en Elche
-    horas = elche.get("tramos_horas", [])
-    if horas:
-        frases_h = [
-            "Si analizamos el comportamiento hora a hora para planificar lo que resta de jornada en Elche:"
+    # 3. Desglose horario en Elche con referencias temporales exactas
+    tramos = elche.get("tramos_horas", [])
+    if tramos:
+        lineas_h = [
+            "Si detallamos la evolución horaria prevista sobre Elche para las próximas franjas del día:"
         ]
-        # Tomamos muestras cada 2-3 horas para que sea ameno y radiofonico
-        indices = [0, 2, 4, 6, 8, 10]
-        vistos_idx = []
-        for i in indices:
-            if i < len(horas) and i not in vistos_idx:
-                vistos_idx.append(i)
-                item = horas[i]
-                v_extra = (
-                    f", con viento {item['viento_dir']} de {item['viento_vel']} kilómetros por hora"
-                    if item.get("viento_vel") and item["viento_vel"] != "0"
+        for idx in (0, 2, 4, 6, 8, 10):
+            if idx < len(tramos):
+                tr = tramos[idx]
+                matiz_viento = (
+                    f", acompañado de viento {tr['viento_dir']} a {tr['viento_vel']} kilómetros por hora"
+                    if tr.get("viento_vel") and tr["viento_vel"] != "0"
                     else ""
                 )
-                p_extra = (
-                    f" y ligeras precipitaciones de {item['prec']} milímetros"
-                    if item.get("prec") not in (None, "", "0", "0.0", "Ip")
+                matiz_lluvia = (
+                    f" y registros débiles de lluvia en torno a {tr['prec']} milímetros"
+                    if tr.get("prec") not in (None, "", "0", "0.0", "Ip")
                     else ""
                 )
-                frases_h.append(
-                    f"A las {item['hora']} horas de {item['dia']}, tendremos {item['temp']} grados "
-                    f"y {(item['cielo'] or 'cielo estable').lower()}{v_extra}{p_extra}."
+                lineas_h.append(
+                    f"Hacia {tr['hora_voz']} {tr['ref_dia']}, se prevén {tr['temp']} grados "
+                    f"con {(tr['cielo'] or 'cielo estable').lower()}{matiz_viento}{matiz_lluvia}."
                 )
-        bloques.append(limpiar_para_locucion(" ".join(frases_h)))
+        guion.append(pulir_locucion(" ".join(lineas_h)))
 
-    # 4. Estado de las playas y costa alicantina
+    # 4. Pronostico costero y playas de Alicante
     if playas_info:
-        bloques.append(
-            "Nos acercamos ahora al estado del litoral y las playas de la provincia de Alicante, "
-            "un dato fundamental tanto para el paseo costero como para el estado de la mar. "
-            + " ".join(playas_info)
+        guion.append(
+            "Revisamos a continuación el estado de la mar y la previsión específica para las playas "
+            "alicantinas. " + " ".join(playas_info)
         )
     else:
-        bloques.append(
-            "En la franja litoral de Alicante y las playas del término ilicitano predominan las brisas "
-            "marinas habituales, con oleaje débil a moderado y buena visibilidad en toda la bahía."
+        guion.append(
+            "En la franja marítima de la provincia de Alicante predomina el régimen habitual de brisas "
+            "costeras, con mar rizada a marejadilla y condiciones apacibles en las playas del litoral sur."
         )
 
-    # 5. Prevision detallada de la provincia de Alicante (hoy y manana)
+    # 5. Prevision provincial de Alicante (hoy y manana con fecha exacta)
     if prov_hoy:
-        bloques.append(
-            f"Ampliamos el foco hacia el conjunto de la provincia de Alicante, desde la Vega Baja y el Vinalopó "
-            f"hasta l'Alacantí, l'Alcoià y las comarcas de la Marina. Para hoy, el pronóstico provincial indica que: "
-            f"{prov_hoy}"
+        guion.append(
+            f"Extendemos la mirada al conjunto de las comarcas de la provincia de Alicante, desde la Vega Baja "
+            f"y los valles del Vinalopó hasta l'Alacantí, la montaña alicantina y las comarcas de la Marina. "
+            f"Para el día de hoy, la predicción provincial señala lo siguiente: {prov_hoy}"
         )
     if prov_man:
-        bloques.append(
-            f"En cuanto a la evolución provincial de Alicante prevista para la jornada de mañana: {prov_man}"
+        guion.append(
+            f"De cara a mañana, {etiqueta_manana}, la previsión oficial para la provincia de Alicante "
+            f"anticipa el siguiente escenario: {prov_man}"
         )
 
-    # 6. Prevision para los proximos dias en Elche
-    prox = elche.get("proximos_dias", [])
-    if prox:
-        partes_prox = [
-            "Mirando a medio plazo en nuestra ciudad, así viene la tendencia para los próximos días en Elche:"
+    # 6. Tendencia por dias con nombre y numero de calendario exactos
+    man = elche.get("manana")
+    siguientes = elche.get("siguientes_dias", [])
+    agenda_dias = ([man] if man else []) + siguientes
+
+    if agenda_dias:
+        frases_agenda = [
+            "En la proyección a medio plazo para Elche, así se dibuja el calendario meteorológico "
+            "de las próximas jornadas:"
         ]
-        for d in prox[:4]:
-            lluvia_d = (
-                f"con un {d['prob_lluvia']} por ciento de probabilidad de lluvia"
-                if d["prob_lluvia"] >= 15
-                else "con baja probabilidad de lluvia"
+        for idx_d, d in enumerate(agenda_dias[:4]):
+            prefijo_fecha = (
+                f"Mañana, {d['etiqueta_larga']}"
+                if idx_d == 0 and man is not None
+                else f"El {d['etiqueta_larga']}"
             )
-            v_d = (
-                f" y viento {d['viento_dir']} a {d['viento_vel']} kilómetros por hora"
+            txt_p = (
+                f"con una probabilidad de lluvia del {d['prob_lluvia']} por ciento"
+                if d["prob_lluvia"] >= 15
+                else "con baja probabilidad de precipitaciones"
+            )
+            txt_v = (
+                f" y viento {d['viento_dir']} de {d['viento_vel']} kilómetros por hora"
                 if d.get("viento_vel")
                 else ""
             )
-            partes_prox.append(
-                f"Para el {d['nombre_dia']}, se esperan {(d['cielo'] or 'cielos variables').lower()}, "
-                f"mínima de {d['tmin']} grados y máxima de {d['tmax']} grados, {lluvia_d}{v_d}."
+            frases_agenda.append(
+                f"{prefijo_fecha}, se espera predominio de {(d['cielo'] or 'cielos variables').lower()}, "
+                f"temperaturas entre {d['tmin']} grados de mínima y {d['tmax']} grados de máxima, {txt_p}{txt_v}."
             )
-        bloques.append(limpiar_para_locucion(" ".join(partes_prox)))
+        guion.append(pulir_locucion(" ".join(frases_agenda)))
 
-    # 7. Panorama general de Espana (recortado con medida para clavar entre 5 y 6 min)
+    # 7. Panorama sinoptico nacional calibrado para mantener el bloque entre 5 y 6 minutos
     if gen_hoy:
-        # Limitamos a unas ~950 caracteres para que no desborde los 6 minutos
-        resumen_nac = gen_hoy
-        if len(resumen_nac) > 950:
-            corte = resumen_nac[:950].rsplit(".", 1)[0] + "."
-            resumen_nac = corte
-        bloques.append(
-            f"Y completamos esta radiografía meteorológica revisando la situación sinóptica general en España: "
-            f"{resumen_nac}"
+        nac_hoy = gen_hoy[:900].rsplit(".", 1)[0] + "." if len(gen_hoy) > 900 else gen_hoy
+        guion.append(
+            f"Completamos este boletín con un vistazo al panorama sinóptico general en el conjunto "
+            f"de España: {nac_hoy}"
         )
-    if gen_man and len(gen_hoy) < 550:
-        resumen_nac_man = gen_man[:500].rsplit(".", 1)[0] + "." if len(gen_man) > 500 else gen_man
-        bloques.append(f"De cara a mañana en el panorama nacional: {resumen_nac_man}")
+    if gen_man and len(gen_hoy) < 520:
+        nac_man = gen_man[:480].rsplit(".", 1)[0] + "." if len(gen_man) > 480 else gen_man
+        guion.append(
+            f"Y para mañana, {etiqueta_manana}, en el ámbito nacional: {nac_man}"
+        )
 
-    # 8. Despedida
-    bloques.append(
-        "Hasta aquí nuestro informe meteorológico detallado, elaborado con datos actualizados en tiempo real. "
-        "Recuerden que renovamos esta previsión cada hora de forma ininterrumpida. "
-        "Gracias por su sintonía y que pasen unas muy felices horas."
+    guion.append(
+        "Ponemos así punto final a nuestro boletín meteorológico detallado, cuyos datos se actualizan "
+        "automáticamente cada hora a partir de los registros oficiales. Gracias por su compañía."
     )
 
-    guion_completo = " ".join(bloques)
-
-    # Salvaguarda de longitud maxima (~730 palabras equivalen a ~4 min 50 seg de voz en espanol)
-    # Asi siempre queda margen limpio para cabecera y cierre hasta los 6:00 sin pasarse de 7:00
-    palabras = guion_completo.split()
-    if len(palabras) > 820:
-        recortado = " ".join(palabras[:800])
-        recortado = recortado.rsplit(".", 1)[0] + ". "
-        guion_completo = (
-            recortado
-            + "Con estos datos cerramos nuestro boletín horario actualizado. Gracias por su atención."
+    texto_final = " ".join(guion)
+    palabras = texto_final.split()
+    if len(palabras) > 800:
+        recorte = " ".join(palabras[:785]).rsplit(".", 1)[0] + ". "
+        texto_final = (
+            recorte
+            + "Con esta referencia cerramos nuestro boletín meteorológico horario. Gracias por su compañía."
         )
+    return texto_final
 
-    return guion_completo
 
-
-# ================= GENERACION DE VOZ Y MEZCLA CON SINTONIAS =================
+# ================= SINTESIS Y MONTAJE CON SOPORTE MP4/MP3 =================
 async def sintetizar_voz(texto: str, archivo_destino: str):
     comunicador = edge_tts.Communicate(text=texto, voice=VOZ_TTS, rate=RITMO_TTS)
     await comunicador.save(archivo_destino)
 
 
-def cargar_o_crear_sintonia(ruta: str, es_inicio: bool) -> AudioSegment:
-    """Carga tu MP3 de sintonia. Si aun no lo has subido al repo, crea una cortinilla suave para no fallar."""
-    if os.path.exists(ruta):
-        try:
-            audio = AudioSegment.from_file(ruta)
-            return audio.set_frame_rate(44100).set_channels(2)
-        except Exception as exc:
-            print(f"[AVISO] No se pudo leer {ruta}, usando respaldo: {exc}")
+def localizar_y_cargar_sintonia(candidatos: list[str], es_inicio: bool) -> AudioSegment:
+    """Detecta automaticamente archivos .mp4, .mp3, .m4a o .wav y extrae su pista de audio con FFmpeg."""
+    for nombre in candidatos:
+        if os.path.exists(nombre):
+            try:
+                print(f"[AUDIO] Cargando sintonia detectada: {nombre}")
+                pista = AudioSegment.from_file(nombre)
+                return pista.set_frame_rate(44100).set_channels(2)
+            except Exception as exc:
+                print(f"[AVISO] Error al decodificar {nombre}: {exc}")
 
-    # Respaldo acustico suave (acorde limpio) por si en el primer test faltan los MP3
+    # Busqueda adicional insensible a mayusculas en el directorio actual
+    archivos_raiz = os.listdir(".")
+    clave = "inicio" if es_inicio else "final"
+    for f in archivos_raiz:
+        low = f.lower()
+        if clave in low and low.endswith((".mp4", ".mp3", ".m4a", ".wav", ".aac", ".ogg")):
+            try:
+                print(f"[AUDIO] Cargando sintonia por coincidencia: {f}")
+                pista = AudioSegment.from_file(f)
+                return pista.set_frame_rate(44100).set_channels(2)
+            except Exception as exc:
+                print(f"[AVISO] Error al decodificar {f}: {exc}")
+
+    # Cortinilla de respaldo solo si no hay ningun fichero subido
+    print(f"[AVISO] No se encontro archivo de sintonia ({clave}); usando cortinilla de respaldo.")
     if es_inicio:
-        t1 = Sine(523.25).to_audio_segment(duration=1200).apply_gain(-16).fade_in(100).fade_out(400)
-        t2 = Sine(659.25).to_audio_segment(duration=1400).apply_gain(-16).fade_in(100).fade_out(500)
-        t3 = Sine(783.99).to_audio_segment(duration=2200).apply_gain(-15).fade_in(100).fade_out(1200)
+        t1 = Sine(523.25).to_audio_segment(duration=1100).apply_gain(-16).fade_in(100).fade_out(350)
+        t2 = Sine(659.25).to_audio_segment(duration=1300).apply_gain(-16).fade_in(100).fade_out(450)
+        t3 = Sine(783.99).to_audio_segment(duration=2000).apply_gain(-15).fade_in(100).fade_out(1100)
         return (t1 + t2 + t3).set_frame_rate(44100).set_channels(2)
-    else:
-        base_a = Sine(261.63).to_audio_segment(duration=8000).apply_gain(-22)
-        base_b = Sine(329.63).to_audio_segment(duration=8000).apply_gain(-24)
-        pad = base_a.overlay(base_b).fade_in(1500).fade_out(1500)
-        return pad.set_frame_rate(44100).set_channels(2)
+
+    base_a = Sine(261.63).to_audio_segment(duration=8000).apply_gain(-22)
+    base_b = Sine(329.63).to_audio_segment(duration=8000).apply_gain(-24)
+    return base_a.overlay(base_b).fade_in(1500).fade_out(1500).set_frame_rate(44100).set_channels(2)
 
 
-def ensamblar_programa_radio(
-    ruta_voz_temp: str,
-    ruta_salida_mp3: str,
-    objetivo_ms: int,
-) -> dict:
-    sintonia_in = cargar_o_crear_sintonia(SINTONIA_INICIO_PATH, es_inicio=True)
-    sintonia_out = cargar_o_crear_sintonia(SINTONIA_FINAL_PATH, es_inicio=False)
+def ensamblar_programa_radio(ruta_voz_temp: str, ruta_salida_mp3: str, objetivo_ms: int) -> dict:
+    sintonia_in = localizar_y_cargar_sintonia(CANDIDATOS_INICIO, es_inicio=True)
+    sintonia_out = localizar_y_cargar_sintonia(CANDIDATOS_FINAL, es_inicio=False)
     voz = AudioSegment.from_file(ruta_voz_temp).set_frame_rate(44100).set_channels(2)
 
-    # Normalizacion ligera de voz para presencia clara en emision
     if voz.dBFS > -60:
-        ganancia = -16.0 - voz.dBFS
-        ganancia = max(-6.0, min(8.0, ganancia))
+        ganancia = max(-6.0, min(8.0, -16.0 - voz.dBFS))
         voz = voz.apply_gain(ganancia)
 
-    pausa_corta = AudioSegment.silent(duration=450, frame_rate=44100).set_channels(2)
-
-    # Cabecera con ligero fade-out final + pausa limpia + locucion
-    cabecera = sintonia_in.fade_out(min(800, len(sintonia_in) // 3))
-    programa = cabecera + pausa_corta + voz
+    pausa = AudioSegment.silent(duration=450, frame_rate=44100).set_channels(2)
+    cabecera = sintonia_in.fade_out(min(800, max(100, len(sintonia_in) // 3)))
+    programa = cabecera + pausa + voz
 
     faltante_ms = objetivo_ms - len(programa)
     lleva_cierre = False
 
-    # LOGICA SOLICITADA:
-    # Si falta tiempo (> 1.5 seg) para llegar al minutaje estable, entra sintonia_final hasta clavar el tiempo.
-    # Si no falta tiempo (la voz ya cubrio el bloque), NO se pone sintonia final.
     if faltante_ms > 1500:
         lleva_cierre = True
-        pausa_pre_cierre = AudioSegment.silent(duration=500, frame_rate=44100).set_channels(2)
+        pausa_cierre = AudioSegment.silent(duration=500, frame_rate=44100).set_channels(2)
         tiempo_musica = faltante_ms - 500
 
-        # Si la sintonia final es mas corta que el hueco restante, la repetimos suavemente
         colchon = AudioSegment.empty()
         while len(colchon) < tiempo_musica + 2000:
             if len(colchon) == 0:
                 colchon = sintonia_out
             else:
                 cruce = min(1500, len(sintonia_out) // 4, len(colchon) // 4)
-                colchon = colchon.append(sintonia_out, crossfade=cruce)
+                colchon = colchon.append(sintonia_out, crossfade=max(0, cruce))
 
         tramo_final = colchon[:tiempo_musica]
-        tramo_final = tramo_final.fade_in(min(1200, tiempo_musica // 3))
-        tramo_final = tramo_final.fade_out(min(2500, tiempo_musica // 2))
-
-        programa = programa + pausa_pre_cierre + tramo_final
+        tramo_final = tramo_final.fade_in(min(1200, max(100, tiempo_musica // 3)))
+        tramo_final = tramo_final.fade_out(min(2500, max(100, tiempo_musica // 2)))
+        programa = programa + pausa_cierre + tramo_final
     elif 0 < faltante_ms <= 1500:
-        # Ajuste fino de silencio de cierre si faltan menos de 1.5 segundos
         programa = programa + AudioSegment.silent(duration=faltante_ms, frame_rate=44100).set_channels(2)
 
-    # Exportar en MP3 CBR 128k 44.1kHz estandar broadcast para compatibilidad total
     programa.export(
         ruta_salida_mp3,
         format="mp3",
@@ -758,25 +787,23 @@ def ensamblar_programa_radio(
         parameters=["-ar", "44100", "-ac", "2"],
     )
 
-    duracion_seg = round(len(programa) / 1000.0, 1)
-    voz_seg = round(len(voz) / 1000.0, 1)
     return {
-        "duracion_total_s": duracion_seg,
-        "duracion_voz_s": voz_seg,
+        "duracion_total_s": round(len(programa) / 1000.0, 1),
+        "duracion_voz_s": round(len(voz) / 1000.0, 1),
         "sintonia_final_aplicada": lleva_cierre,
     }
 
 
-# ================= PANEL HTML PARA GITHUB PAGES =================
+# ================= PAGINA GITHUB PAGES =================
 def generar_index_html(ahora: datetime.datetime, stats_corto: dict, stats_largo: dict, avisos: list[str]):
-    fecha_str = ahora.strftime("%d/%m/%Y %H:%M:%S")
+    fecha_str = f"{etiqueta_fecha_completa(ahora.date())} de {ahora.year} · {ahora.strftime('%H:%M')} h"
     min_c = f"{int(stats_corto['duracion_total_s'] // 60):02d}:{int(stats_corto['duracion_total_s'] % 60):02d}"
     min_l = f"{int(stats_largo['duracion_total_s'] // 60):02d}:{int(stats_largo['duracion_total_s'] % 60):02d}"
 
     estado_avisos = (
-        f"<div class='alerta activa'><strong>Avisos AEMET activos en Alicante:</strong><br>{'<br>'.join(avisos)}</div>"
+        f"<div class='alerta activa'><strong>Avisos oficiales AEMET activos en Alicante:</strong><br>{'<br>'.join(avisos)}</div>"
         if avisos
-        else "<div class='alerta ok'>Sin avisos meteorológicos adversos activos en Alicante / Elche (AEMET).</div>"
+        else "<div class='alerta ok'>Sin avisos meteorológicos adversos activos en Elche ni en la provincia de Alicante.</div>"
     )
 
     html = f"""<!DOCTYPE html>
@@ -784,11 +811,11 @@ def generar_index_html(ahora: datetime.datetime, stats_corto: dict, stats_largo:
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Flujos MP3 Meteorológicos - Elche y Alicante</title>
+  <title>Boletines Meteorológicos - Elche y Alicante</title>
   <style>
     body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; max-width: 820px; margin: 0 auto; padding: 2rem 1rem; }}
     h1 {{ font-size: 1.6rem; margin-bottom: 0.3rem; color: #38bdf8; }}
-    .meta {{ color: #94a3b8; font-size: 0.92rem; margin-bottom: 1.5rem; }}
+    .meta {{ color: #94a3b8; font-size: 0.94rem; margin-bottom: 1.5rem; }}
     .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem; }}
     .card h2 {{ margin-top: 0; font-size: 1.2rem; color: #e2e8f0; }}
     .badge {{ display: inline-block; background: #0284c7; color: white; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.8rem; margin-left: 0.5rem; }}
@@ -800,24 +827,24 @@ def generar_index_html(ahora: datetime.datetime, stats_corto: dict, stats_largo:
   </style>
 </head>
 <body>
-  <h1>Boletines Meteorológicos Automatizados (Elche y Alicante)</h1>
-  <div class="meta">Última actualización horaria: <strong>{fecha_str} (Hora peninsular)</strong> · Fuente: AEMET &amp; el-tiempo.net v3</div>
+  <h1>Servicio Automatizado de Información Meteorológica</h1>
+  <div class="meta">Boletín actualizado: <strong>{fecha_str}</strong> · Datos oficiales AEMET</div>
 
   {estado_avisos}
 
   <div class="card">
-    <h2>1. Boletín Corto: Previsión Elche <span class="badge">Duración: {min_c}</span></h2>
-    <p>Previsión directa de Elche, avisos activos y avance inmediato con minutaje estable.</p>
+    <h2>1. Boletín Elche (Edición Breve) <span class="badge">{min_c}</span></h2>
+    <p>Observación actual en Elche, evolución horaria inmediata y previsión exacta del día siguiente.</p>
     <audio controls preload="none" src="./{MP3_CORTO}?t={int(ahora.timestamp())}"></audio>
-    <strong>Enlace directo fijo para emisión / automatización:</strong>
+    <strong>Enlace MP3 directo para continuidad:</strong>
     <code id="url-corto">./{MP3_CORTO}</code>
   </div>
 
   <div class="card">
-    <h2>2. Boletín Detallado: Elche, Playas, Alicante y Nacional <span class="badge">Duración: {min_l}</span></h2>
-    <p>Análisis horario detallado, playas de Alicante, comarcas, tendencia y panorama nacional.</p>
+    <h2>2. Boletín Especial Detallado (Elche, Playas, Alicante y Nacional) <span class="badge">{min_l}</span></h2>
+    <p>Informe completo por franjas horarias, estado de las playas, comarcas alicantinas, calendario de días y sinóptico nacional.</p>
     <audio controls preload="none" src="./{MP3_LARGO}?t={int(ahora.timestamp())}"></audio>
-    <strong>Enlace directo fijo para emisión / automatización:</strong>
+    <strong>Enlace MP3 directo para continuidad:</strong>
     <code id="url-largo">./{MP3_LARGO}</code>
   </div>
 
@@ -833,50 +860,44 @@ def generar_index_html(ahora: datetime.datetime, stats_corto: dict, stats_largo:
         f.write(html)
 
 
-# ================= EJECUCION PRINCIPAL =================
+# ================= FLUJO PRINCIPAL =================
 async def main():
-    ahora = datetime.datetime.now(TZ_MADRID)
-    print(f"Iniciando generacion meteorologica: {ahora.isoformat()}")
+    ahora = obtener_reloj_boletin()
+    print(f"Generando boletines para: {ahora.isoformat()}")
 
-    # 1. Descargar las 4 APIs de el-tiempo.net + XMLs/RSS oficiales de AEMET
     json_elche = fetch_json(API_URLS["elche"])
     json_prov = fetch_json(API_URLS["provincia"])
     json_gen = fetch_json(API_URLS["general"])
-    json_playas = fetch_json(API_URLS["playas"])
 
     xml_elche_diario = fetch_xml(AEMET_URLS["elche_diario"])
     xml_elche_horario = fetch_xml(AEMET_URLS["elche_horario"])
 
     avisos = obtener_avisos_alicante()
     datos_elche = extraer_datos_elche(json_elche, xml_elche_diario, xml_elche_horario, ahora)
-    prov_hoy, prov_man = extraer_texto_narrativo(json_prov)
-    gen_hoy, gen_man = extraer_texto_narrativo(json_gen)
-    playas_info = extraer_resumen_playas(json_playas)
+    prov_hoy, prov_man = extraer_narrativa_oficial(json_prov)
+    gen_hoy, gen_man = extraer_narrativa_oficial(json_gen)
+    playas_info = extraer_estado_playas()
 
-    # 2. Construir los dos guiones
-    guion_corto = construir_guion_corto(ahora, avisos, datos_elche, prov_hoy)
-    guion_largo = construir_guion_largo(
+    guion_corto = redactar_boletin_corto(ahora, avisos, datos_elche, prov_hoy)
+    guion_largo = redactar_boletin_detallado(
         ahora, avisos, datos_elche, prov_hoy, prov_man, gen_hoy, gen_man, playas_info
     )
 
-    # 3. Sintetizar voces temporales
-    voz_corta_tmp = "_tmp_voz_corta.mp3"
-    voz_larga_tmp = "_tmp_voz_larga.mp3"
-    await sintetizar_voz(guion_corto, voz_corta_tmp)
-    await sintetizar_voz(guion_largo, voz_larga_tmp)
+    tmp_corta = "_tmp_voz_corta.mp3"
+    tmp_larga = "_tmp_voz_larga.mp3"
+    await sintetizar_voz(guion_corto, tmp_corta)
+    await sintetizar_voz(guion_largo, tmp_larga)
 
-    # 4. Mezclar con sintonias y ajustar al minutaje estable
-    stats_corto = ensamblar_programa_radio(voz_corta_tmp, MP3_CORTO, OBJETIVO_CORTO_MS)
-    stats_largo = ensamblar_programa_radio(voz_larga_tmp, MP3_LARGO, OBJETIVO_LARGO_MS)
+    stats_corto = ensamblar_programa_radio(tmp_corta, MP3_CORTO, OBJETIVO_CORTO_MS)
+    stats_largo = ensamblar_programa_radio(tmp_larga, MP3_LARGO, OBJETIVO_LARGO_MS)
 
-    for tmp in (voz_corta_tmp, voz_larga_tmp):
+    for tmp in (tmp_corta, tmp_larga):
         if os.path.exists(tmp):
             os.remove(tmp)
 
-    # 5. Actualizar index.html
     generar_index_html(ahora, stats_corto, stats_largo, avisos)
-    print("Corto generado:", stats_corto)
-    print("Largo generado:", stats_largo)
+    print("Boletin corto:", stats_corto)
+    print("Boletin detallado:", stats_largo)
 
 
 if __name__ == "__main__":
