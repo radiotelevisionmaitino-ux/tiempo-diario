@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flujos MP3 Meteorológicos - Elche y Alicante</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; max-width: 820px; margin: 0 auto; padding: 2rem 1rem; }
+    h1 { font-size: 1.6rem; margin-bottom: 0.3rem; color: #38bdf8; }
+    .meta { color: #94a3b8; font-size: 0.92rem; margin-bottom: 1.5rem; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem; }
+    .card h2 { margin-top: 0; font-size: 1.2rem; color: #e2e8f0; }
+    .badge { display: inline-block; background: #0284c7; color: white; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.8rem; margin-left: 0.5rem; }
+    audio { width: 100%; margin: 0.8rem 0; }
+    code { display: block; background: #090d16; padding: 0.65rem; border-radius: 6px; color: #7dd3fc; word-break: break-all; font-size: 0.88rem; }
+    .alerta { padding: 0.9rem 1rem; border-radius: 8px; margin-bottom: 1.5rem; font-size: 0.95rem; }
+    .alerta.ok { background: #064e3b; border: 1px solid #059669; color: #d1fae5; }
+    .alerta.activa { background: #7c2d12; border: 1px solid #ea580c; color: #ffedd5; }
+  </style>
+</head>
+<body>
+  <h1>Boletines Meteorológicos Automatizados (Elche y Alicante)</h1>
+  <div class="meta">Última actualización horaria: <strong>27/12/2026 01:33:42 (Hora peninsular)</strong> · Fuente: AEMET &amp; el-tiempo.net v3</div>
+
+  <div class='alerta activa'><strong>Avisos AEMET activos en Alicante:</strong><br>Aviso. Nivel amarillo. Vientos. Litoral norte de Castellón</div>
+
+  <div class="card">
+    <h2>1. Boletín Corto: Previsión Elche <span class="badge">Duración: 01:45</span></h2>
+    <p>Previsión directa de Elche, avisos activos y avance inmediato con minutaje estable.</p>
+    <audio controls preload="none" src="./elche-corto.mp3?t=1798331622"></audio>
+    <strong>Enlace directo fijo para emisión / automatización:</strong>
+    <code id="url-corto">./elche-corto.mp3</code>
+  </div>
+
+  <div class="card">
+    <h2>2. Boletín Detallado: Elche, Playas, Alicante y Nacional <span class="badge">Duración: 06:00</span></h2>
+    <p>Análisis horario detallado, playas de Alicante, comarcas, tendencia y panorama nacional.</p>
+    <audio controls preload="none" src="./meteo-detallado.mp3?t=1798331622"></audio>
+    <strong>Enlace directo fijo para emisión / automatización:</strong>
+    <code id="url-largo">./meteo-detallado.mp3</code>
+  </div>
+
+  <script>
+    const base = window.location.href.replace(/index\.html.*$/, '').replace(/\/?$/, '/');
+    document.getElementById('url-corto').textContent = base + 'elche-corto.mp3';
+    document.getElementById('url-largo').textContent = base + 'meteo-detallado.mp3';
+  </script>
+</body>
+</html>
