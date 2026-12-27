@@ -2,8 +2,23 @@ name: Boletin Meteorologico Horario
 
 on:
   schedule:
-    - cron: '5 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'main.py'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+      - '*.mp4'
+      - '*.mp3'
+      - '!elche-corto.mp3'
+      - '!meteo-detallado.mp3'
+
+concurrency:
+  group: boletin-meteo-horario
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -19,6 +34,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Instalar FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -37,6 +53,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main || true
           git add elche-corto.mp3 meteo-detallado.mp3 index.html
           git diff --staged --quiet || git commit -m "bot: actualizacion horaria de elche-corto.mp3 y meteo-detallado.mp3"
           git push
